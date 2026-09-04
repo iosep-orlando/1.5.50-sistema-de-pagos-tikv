@@ -88,3 +88,13 @@ cd mobile && flutter run
 ```
 
 Prueba: haz una transferencia en la web → aparece la petición en el móvil → apruébala → la transacción pasa a confirmada en el TANGLE.
+
+<!-- BEGIN cc:que-se-valora -->
+¡Hola! Me alegro de que estés trabajando en tu proyecto "Sistema De Pagos Tikv". Sé que te estás esforzando y quiero que tengas claro qué es lo que voy a mirar con lupa cuando lo revise. Así podrás enfocar tu energía donde más cuenta.
+
+## 📋 Qué se valora
+
+Cuando revise tu proyecto, lo que más pesa es que **tu sistema funcione tal y como se pide en el enunciado**, que haga exactamente lo que se espera de él. También es un peso importante que **tu código esté bien escrito y organizado**, que se vea limpio y que la estructura general del proyecto tenga sentido. El vídeo demo también tiene un peso importante, ya que me permitirá **ver tu sistema en acción y entender cómo funciona** de una manera muy directa. Finalmente, aunque con un peso menor, me fijaré en **cómo has documentado tus decisiones y el propio código**, para entender tu proceso y por qué hiciste las cosas de una determinada manera.
+
+Recuerda que el enunciado del proyecto es la guía principal, y la evaluación no penalizará por cosas que no se hayan pedido explícitamente en él.
+<!-- END cc:que-se-valora -->
