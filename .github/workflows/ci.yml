@@ -75,10 +75,12 @@ jobs:
     name: De punta a punta (docker compose de producción)
     runs-on: ubuntu-latest
     needs: [api, node]
+    # Para todo el trabajo y no solo para "Levantar": si el paso del seed corre compose sin
+    # APP_PORT, compose recrea la app en el puerto 80 y la prueba no la encuentra en 8080.
+    env: { APP_PORT: "8080" }
     steps:
       - uses: actions/checkout@v5
       - name: Levantar todo como en el servidor
-        env: { APP_PORT: "8080" }
         run: docker compose -f docker-compose.prod.yml up -d --build --wait
       - name: Seed (10 cuentas, 100 movimientos)
         run: docker compose -f docker-compose.prod.yml --profile seed run --rm seed
