@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  api:
+    name: API (Rust) contra TiKV real
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: api } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: "rustfmt, clippy, llvm-tools-preview" }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: api }
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - name: TiKV + PD
+        working-directory: .
+        run: docker compose up -d
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Tests y cobertura (incluye el flujo completo contra TiKV)
+        env: { TIKV_TEST_PD: "127.0.0.1:2379" }
+        run: cargo llvm-cov --locked --summary-only --fail-under-lines 70
+
+  node:
+    name: Seed, comm y web (TypeScript / Node)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: "*/package-lock.json"
+      - name: El SDK de la web y el del seed son el mismo archivo
+        run: diff seed/src/sdk.ts web/lib/sdk.ts
+      - name: seed
+        working-directory: seed
+        run: npm ci && npm run typecheck && npm test
+      - name: comm (con cobertura)
+        working-directory: comm
+        run: npm ci && npm test
+      - name: web
+        working-directory: web
+        run: npm ci && npm run typecheck && npm test && npm run build
+
+  mobile:
+    name: App móvil (Flutter)
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: mobile } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: 3.50.3, channel: stable, cache: true }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed -l 120 lib test
+      - run: flutter analyze
+      - run: flutter test --coverage
+      - run: flutter build web --release --base-href /mobile/ --no-web-resources-cdn
+      - name: APK (para instalar en Android)
+        run: flutter build apk --release --dart-define=COMM_URL=${{ vars.COMM_URL || '' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trama-movil-apk
+          path: mobile/build/app/outputs/flutter-apk/app-release.apk
+
+  e2e:
+    name: De punta a punta (docker compose de producción)
+    runs-on: ubuntu-latest
+    needs: [api, node]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Levantar todo como en el servidor
+        env: { APP_PORT: "8080" }
+        run: docker compose -f docker-compose.prod.yml up -d --build --wait
+      - name: Seed (10 cuentas, 100 movimientos)
+        run: docker compose -f docker-compose.prod.yml --profile seed run --rm seed
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Web → móvil → aprobar / rechazar
+        working-directory: seed
+        env:
+          E2E_RPC: http://localhost:8080/rpc
+          E2E_WS: ws://localhost:8080/ws
+        run: npm ci && npm run test:e2e
+      - name: Logs si falló
+        if: failure()
+        run: docker compose -f docker-compose.prod.yml logs --tail 80

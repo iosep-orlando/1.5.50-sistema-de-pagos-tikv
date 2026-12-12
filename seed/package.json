@@ -1,0 +1,24 @@
+{
+  "name": "payment-seed",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Carga 10 cuentas BIP39 y ~100 movimientos en la API de pagos",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "test": "tsx --test src/sdk.test.ts",
+    "typecheck": "tsc --noEmit",
+    "test:e2e": "tsx --test src/e2e.test.ts"
+  },
+  "dependencies": {
+    "viem": "2.58.13"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
+  }
+}

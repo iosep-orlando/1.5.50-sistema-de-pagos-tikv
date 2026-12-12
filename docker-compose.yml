@@ -1,0 +1,40 @@
+# Base de datos: PD (el coordinador) + un nodo TiKV.
+#   docker compose up -d
+# TiKV comparte la red de PD (network_mode: service:pd): así los dos se ven en
+# 127.0.0.1 y la API, desde tu máquina, llega a ambos por los puertos publicados.
+services:
+  pd:
+    image: pingcap/pd:v8.5.1
+    command:
+      - --name=pd
+      - --data-dir=/data/pd
+      - --client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://127.0.0.1:2379
+      - --peer-urls=http://0.0.0.0:2380
+      - --advertise-peer-urls=http://127.0.0.1:2380
+    ports:
+      - "2379:2379"     # PD: lo usa la API para encontrar a TiKV
+      - "20160:20160"   # TiKV (publicado acá porque comparte la red de PD)
+    volumes:
+      - pd-data:/data
+    restart: unless-stopped
+
+  tikv:
+    image: pingcap/tikv:v8.5.1
+    network_mode: service:pd
+    depends_on: [pd]
+    command:
+      - --addr=0.0.0.0:20160
+      - --advertise-addr=127.0.0.1:20160
+      - --status-addr=127.0.0.1:20180
+      - --data-dir=/data/tikv
+      - --pd=127.0.0.1:2379
+      - --config=/etc/tikv.toml
+    volumes:
+      - tikv-data:/data
+      - ./db/tikv.toml:/etc/tikv.toml:ro
+    restart: unless-stopped
+
+volumes:
+  pd-data:
+  tikv-data:

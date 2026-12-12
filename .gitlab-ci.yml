@@ -1,0 +1,36 @@
+# Mismo control que .github/workflows/ci.yml para GitLab. Hoy la instancia de la academia
+# no tiene runners, así que el pipeline queda "pendiente"; el CI que corre es el de GitHub.
+# El test contra TiKV real y el de punta a punta quedan en GitHub (necesitan docker compose).
+
+stages: [test]
+
+api:
+  stage: test
+  image: rust:1.97-bookworm
+  variables: { CARGO_HOME: "$CI_PROJECT_DIR/.cargo" }
+  cache: { key: api, paths: [.cargo/registry, api/target] }
+  script:
+    - cd api
+    - rustup component add rustfmt clippy
+    - cargo fmt --check
+    - cargo clippy --all-targets --locked -- -D warnings
+    - cargo test --locked
+
+node:
+  stage: test
+  image: node:22-bookworm-slim
+  script:
+    - diff seed/src/sdk.ts web/lib/sdk.ts
+    - (cd seed && npm ci && npm run typecheck && npm test)
+    - (cd comm && npm ci && npm test)
+    - (cd web && npm ci && npm run typecheck && npm test && npm run build)
+
+mobile:
+  stage: test
+  image: ghcr.io/cirruslabs/flutter:3.50.3
+  script:
+    - cd mobile
+    - flutter pub get
+    - flutter analyze
+    - flutter test --coverage
+    - flutter build web --release --base-href /mobile/ --no-web-resources-cdn

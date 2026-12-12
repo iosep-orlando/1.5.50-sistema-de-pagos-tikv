@@ -1,0 +1,64 @@
+# Producción (EC2 de 4 GB): todo en una máquina, solo el puerto 80 queda abierto.
+#
+#   docker compose -f docker-compose.prod.yml up -d --build
+#   docker compose -f docker-compose.prod.yml --profile seed run --rm seed
+#
+# TiKV y la API comparten la red de PD (network_mode: service:pd): así los tres se ven en
+# 127.0.0.1, que es la dirección que PD les anuncia. La app llega a la API como pd:8545.
+
+services:
+  pd:
+    image: pingcap/pd:v8.5.1
+    command:
+      - --name=pd
+      - --data-dir=/data/pd
+      - --client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://127.0.0.1:2379
+      - --peer-urls=http://0.0.0.0:2380
+      - --advertise-peer-urls=http://127.0.0.1:2380
+    volumes: [pd-data:/data]
+    restart: unless-stopped
+
+  tikv:
+    image: pingcap/tikv:v8.5.1
+    network_mode: service:pd
+    depends_on: [pd]
+    command:
+      - --addr=0.0.0.0:20160
+      - --advertise-addr=127.0.0.1:20160
+      - --status-addr=127.0.0.1:20180
+      - --data-dir=/data/tikv
+      - --pd=127.0.0.1:2379
+      - --config=/etc/tikv.toml
+    volumes:
+      - tikv-data:/data
+      - ./db/tikv.toml:/etc/tikv.toml:ro
+    restart: unless-stopped
+
+  api:
+    build: ./api
+    network_mode: service:pd
+    depends_on: [tikv]
+    environment:
+      RPC_ADDR: 0.0.0.0:8545
+      PD_ENDPOINTS: 127.0.0.1:2379
+    restart: unless-stopped
+
+  app:
+    build: { context: ., dockerfile: Dockerfile.app }
+    depends_on: [api]
+    environment:
+      API_URL: http://pd:8545
+    ports: ["${APP_PORT:-80}:4000"]
+    restart: unless-stopped
+
+  seed:
+    build: { context: ., dockerfile: Dockerfile.app, target: seed }
+    profiles: [seed]
+    depends_on: [app]
+    environment:
+      RPC_URL: http://app:4000/rpc
+
+volumes:
+  pd-data:
+  tikv-data:

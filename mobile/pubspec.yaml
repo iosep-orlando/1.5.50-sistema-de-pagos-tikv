@@ -1,0 +1,23 @@
+name: trama_movil
+description: "Trama: aprobar pagos desde el celular"
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.3
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  web_socket_channel: ^3.0.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  async: ^2.13.1
+  stream_channel: ^2.1.4
+
+flutter:
+  uses-material-design: true

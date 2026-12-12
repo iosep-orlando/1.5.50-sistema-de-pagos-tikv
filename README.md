@@ -1,100 +1,212 @@
-# 💳 Sistema de Pagos TiKV — Rust + TANGLE + Aprobación Móvil
+# Trama · sistema de pagos sobre TiKV
 
-## 🎯 Objetivo del proyecto
+[![CI](https://github.com/iosep-orlando/1.5.50-sistema-de-pagos-tikv/actions/workflows/ci.yml/badge.svg)](https://github.com/iosep-orlando/1.5.50-sistema-de-pagos-tikv/actions/workflows/ci.yml)
 
-Construir un **sistema de pagos distribuido** con cuentas y transacciones al estilo Ethereum: API JSON-RPC en Rust sobre **TiKV**, ordenación de transacciones con un **DAG tipo TANGLE** (como IOTA), web de pruebas en Next.js y **aprobación de transacciones desde el móvil** (Flutter) en tiempo real.
+Pagos con cuentas y firmas al estilo Ethereum, guardados en **TiKV**, ordenados en un **TANGLE** (cada transacción aprueba a dos anteriores) y con **aprobación desde el celular** antes de mover un peso.
 
-Con este proyecto el alumno aprende:
+> Sitio de práctica: "Trama" es un nombre inventado, las cuentas son las de prueba de la mnemonic `test test … junk` y el dinero no es real.
 
-- **Criptografía de blockchain**: secp256k1, keccak256, direcciones Ethereum, firmas ECDSA y derivación BIP39.
-- **TiKV**, un almacén clave-valor distribuido y transaccional.
-- El modelo **TANGLE/DAG**: cada transacción referencia dos anteriores en vez de formar bloques.
-- Arquitectura **multi-componente**: 5 aplicaciones en 4 lenguajes comunicándose entre sí.
+| Web (Next.js) | Celular (Flutter) |
+|---|---|
+| ![Web de Trama](docs/web.png) | ![App móvil: espera, pedido, aprobada](docs/movil.png) |
 
-## 🏗️ Arquitectura
+El enunciado original está en [README-enunciado.md](README-enunciado.md).
 
-```
-┌─────────────┐    JSON-RPC 2.0     ┌──────────────────┐
-│  Next.js    │ ◄─────────────────► │   Rust API       │
-│  Web App    │                     │   (:8545)        │
-│  (:3000)    │                     └────────┬─────────┘
-└──────┬──────┘                              │ TiKV client
-       │ WebSocket                    ┌──────▼──────────┐
-       ▼                              │  TiKV Cluster   │
-┌─────────────┐                       │ (docker-compose)│
-│  Express    │                       └─────────────────┘
-│  Comm Server│
-│  (:4000)    │
-└──────┬──────┘
-       │ WebSocket
-       ▼
-┌─────────────┐
-│  Flutter    │  ← el usuario aprueba/rechaza en el móvil
-│  Mobile App │
-└─────────────┘
-```
+## Arquitectura
 
-| Componente | Tecnología | Función |
-|---|---|---|
-| `api/` | Rust (17 ficheros, ~1.450 líneas) | Servidor JSON-RPC 2.0 sobre TiKV |
-| `db/` | TiKV vía Docker Compose | Almacén transaccional distribuido |
-| `web/` | Next.js + TypeScript | Web de pruebas (transferencias) |
-| `comm/` | Express + WebSocket | Relay entre web y móvil |
-| `mobile/` | Flutter (Dart) | Aprobación de transacciones |
-| `seed/` | TypeScript | 100 movimientos con cuentas BIP39 |
+![Arquitectura](docs/arquitectura.png)
 
-### Criptografía
+| Pieza | Carpeta | Tecnología | Puerto |
+|---|---|---|---|
+| Base de datos | `db/`, `docker-compose.yml` | TiKV v8.5.1 + PD | 2379 / 20160 |
+| API JSON-RPC | `api/` | Rust, axum 0.8, tikv-client 0.3, k256, sha3, rlp | 8545 |
+| Servidor de mensajes | `comm/` | Node 22, Express 5, ws | 4000 |
+| Web de pruebas | `web/` | Next.js 16, React 19, viem | 3000 |
+| App de aprobación | `mobile/` | Flutter 3.50 (web y Android) | `/mobile/` |
+| Datos iniciales | `seed/` | TypeScript, viem | — |
 
-- **Curva** secp256k1 y **hash** keccak256 (idéntico a Ethereum).
-- **Direcciones**: últimos 20 bytes del keccak256 de la clave pública, con prefijo `0x`.
-- **Firmas** ECDSA verificadas al ingestar cada transacción.
-- **Nonce** = hash de la última transacción confirmada del emisor (en vez de un contador).
-- **Seed** con la mnemonic estándar de pruebas (`test test ... junk`) y derivación `m/44'/60'/0'/0/`.
+### Una transferencia, paso a paso
 
-## ⚙️ Funcionalidades
+1. **La web firma.** Deriva las 10 cuentas de la mnemonic en el navegador, pide a la API el nonce y dos tips sugeridos, arma la transacción y la firma con secp256k1. Manda el `raw` con `eth_sendRawTransaction`: queda **pendiente** y el saldo todavía no se mueve.
+2. **La web pide aprobación.** Por WebSocket manda `approval_request` a su sala (el código de 6 caracteres del QR).
+3. **El celular decide.** La app Flutter muestra monto, origen, destino y hash; **Aprobar** o **Rechazar** viaja de vuelta como `approval_response`.
+4. **La web cierra.** Firma `confirm <hash>` o `cancel <hash>` (EIP-191) con la clave del emisor y llama a `payment_confirmTransaction` o `payment_cancelTransaction`. Al confirmar, la API mueve los saldos y engancha la transacción al TANGLE, todo en **una** transacción de TiKV.
 
-- **12 métodos JSON-RPC**: compatibles con el estilo Ethereum (`eth_getBalance`, `eth_sendRawTransaction`, `eth_getTransactionByHash`...) más métodos propios (`payment_getAccount`, `payment_getTangleStats`, `payment_getTips`, `payment_confirmTransaction`, `payment_cancelTransaction`...).
-- **TANGLE**: cada transacción nueva valida y referencia dos "tips" anteriores del DAG.
-- **Flujo de aprobación en dos pasos**: la web envía la transacción (queda *pending*) → el comm server avisa al móvil por WebSocket → el usuario aprueba o rechaza en Flutter → la web confirma (`payment_confirmTransaction`) o cancela.
-- **Seed** de 10 cuentas y ~100 movimientos para arrancar con datos.
+## Cómo ejecutar
 
-## 💡 Solución
-
-1. **TiKV como única fuente de verdad**: cuentas, transacciones y el grafo TANGLE se guardan con esquemas de clave prefijados; las operaciones de saldo usan transacciones de TiKV para mantener consistencia.
-2. **El nonce-como-hash encadena las transacciones de cada cuenta**: para enviar la transacción N necesitas el hash de la N-1 confirmada, lo que impide reordenar o duplicar pagos de un mismo emisor.
-3. **La firma se verifica en el servidor**: la web firma localmente con la clave derivada (BIP39) y el API Rust recupera la dirección del firmante de la firma ECDSA — si no coincide con el `from`, se rechaza.
-4. **Human-in-the-loop con WebSockets**: el dinero no se mueve hasta que el móvil aprueba. El comm server es un relay sin estado que enruta mensajes web ↔ móvil.
-
-## 🚀 Cómo ejecutar
+### Todo junto, con Docker (como en el servidor)
 
 ```bash
-# 1. Base de datos
-docker-compose up -d            # TiKV + PD
-
-# 2. API Rust
-cd api && cargo run             # JSON-RPC en :8545
-
-# 3. Seed de datos
-cd seed && npm install && npm start
-
-# 4. Comm server
-cd comm && npm install && npm start   # WebSocket en :4000
-
-# 5. Web de pruebas
-cd web && npm install && npm run dev  # :3000
-
-# 6. App móvil
-cd mobile && flutter run
+docker compose -f docker-compose.prod.yml up -d --build --wait
+docker compose -f docker-compose.prod.yml --profile seed run --rm seed
 ```
 
-Prueba: haz una transferencia en la web → aparece la petición en el móvil → apruébala → la transacción pasa a confirmada en el TANGLE.
+Abre http://localhost/ (o define `APP_PORT=8080`). La app móvil queda en `/mobile/`: escaneá el QR de la web con el celular (en la misma red, usando la IP de la máquina).
 
-<!-- BEGIN cc:que-se-valora -->
-¡Hola! Me alegro de que estés trabajando en tu proyecto "Sistema De Pagos Tikv". Sé que te estás esforzando y quiero que tengas claro qué es lo que voy a mirar con lupa cuando lo revise. Así podrás enfocar tu energía donde más cuenta.
+### En desarrollo, pieza por pieza
 
-## 📋 Qué se valora
+```bash
+docker compose up -d                          # 1. TiKV + PD
+cd api && cargo run                           # 2. API en :8545
+cd seed && npm ci && npm start                # 3. 10 cuentas + ~100 movimientos
+cd mobile && flutter build web --base-href /mobile/ --no-web-resources-cdn   # 4a. app móvil
+cd comm && npm ci && npm start                # 4b. WebSocket en :4000 (sirve /mobile/)
+cd web && npm ci && npm run dev               # 5. web en :3000
+```
 
-Cuando revise tu proyecto, lo que más pesa es que **tu sistema funcione tal y como se pide en el enunciado**, que haga exactamente lo que se espera de él. También es un peso importante que **tu código esté bien escrito y organizado**, que se vea limpio y que la estructura general del proyecto tenga sentido. El vídeo demo también tiene un peso importante, ya que me permitirá **ver tu sistema en acción y entender cómo funciona** de una manera muy directa. Finalmente, aunque con un peso menor, me fijaré en **cómo has documentado tus decisiones y el propio código**, para entender tu proceso y por qué hiciste las cosas de una determinada manera.
+También se puede correr la app móvil nativa con `cd mobile && flutter run --dart-define=COMM_URL=ws://<ip-de-tu-pc>:4000/ws`.
 
-Recuerda que el enunciado del proyecto es la guía principal, y la evaluación no penalizará por cosas que no se hayan pedido explícitamente en él.
-<!-- END cc:que-se-valora -->
+Prueba: elegí una cuenta en la web, transferí, aprobá en el celular y mirá cómo el nodo nuevo entra al TANGLE.
+
+## La API: 12 métodos JSON-RPC
+
+`POST /` o `POST /rpc`, JSON-RPC 2.0, con lotes de hasta 100. `GET /` lista los métodos y `GET /health` responde `ok`.
+
+| Método | Parámetros | Devuelve |
+|---|---|---|
+| `eth_chainId` | — | `0x539` (1337) |
+| `eth_blockNumber` | — | cantidad de transacciones confirmadas |
+| `eth_getBalance` | `[address]` | saldo en hex |
+| `eth_getTransactionCount` | `[address]` | transacciones enviadas por la cuenta |
+| `eth_sendRawTransaction` | `[raw]` | hash; la transacción queda pendiente |
+| `eth_getTransactionByHash` | `[hash]` | transacción o `null` |
+| `payment_getAccount` | `[address]` | saldo, nonce, pendiente, enviadas y recibidas |
+| `payment_getTransactions` | `[{address?, limit}]` | las más nuevas primero |
+| `payment_getTangleStats` | — | confirmadas, pendientes, canceladas, tips, volumen |
+| `payment_getTips` | `[{limit}]` | tips y dos padres sugeridos |
+| `payment_confirmTransaction` | `[{hash, signature}]` | transacción confirmada |
+| `payment_cancelTransaction` | `[{hash, signature}]` | transacción cancelada |
+
+Errores propios: `-32001` firma inválida, `-32002` nonce incorrecto, `-32003` saldo insuficiente, `-32004` ya hay una pendiente, `-32005` padre inválido, `-32006` no existe, `-32007` no está pendiente, `-32008` no autorizado, `-32009` rechazada. Los estándar (`-32700`, `-32600`, `-32601`, `-32602`, `-32603`) como en JSON-RPC.
+
+### Formato de la transacción
+
+```
+datos firmados = RLP([chainId, from, to, value, nonce, [padre1, padre2], timestamp])
+hash a firmar  = keccak256(datos firmados)
+raw            = RLP([chainId, from, to, value, nonce, [padre1, padre2], timestamp, v, r, s])
+hash de la tx  = keccak256(raw)
+```
+
+La API recupera la dirección de la firma y rechaza si no es `from`. Un vector fijo (`vector_cruzado_con_viem` en Rust y en `seed/src/sdk.test.ts`) asegura que TypeScript y Rust codifican byte por byte lo mismo.
+
+## Qué queda guardado
+
+Todo vive en TiKV; la API no guarda nada en memoria entre pedidos y el servidor de mensajes no guarda nada en ningún lado.
+
+| Clave | Valor | Para qué |
+|---|---|---|
+| `acct/<address>` | saldo, nonce, pendiente, enviadas, recibidas | saldo y "hash de la última confirmada" |
+| `tx/<hash>` | la transacción con su firma, estado y aprobaciones | consultar y reconstruir el DAG |
+| `tip/<hash>` | vacío | los tips actuales del TANGLE |
+| `hist/<address>/<tiempo invertido>/<hash>` | hash | movimientos de una cuenta, más nuevos primero |
+| `feed/<orden>` | hash | todas las transacciones, más nuevas primero |
+| `meta/stats` | contadores y volumen | estadísticas sin recorrer todo |
+| `meta/genesis` | marca | el génesis se crea una sola vez |
+
+En el navegador solo quedan dos preferencias en `localStorage` (cuenta elegida y código de sala); si el navegador no deja guardar, la página funciona igual. Las claves privadas se derivan cada vez y nunca se guardan ni se envían.
+
+Si se borran los volúmenes de Docker (`docker compose down -v`) se pierde todo y la API vuelve a crear el génesis: 10 cuentas con 10.000 cada una.
+
+## Tests y cobertura
+
+| Parte | Tests | Qué cubren |
+|---|---|---|
+| API (Rust) | 36 | criptografía, formato y vector cruzado, reglas del ledger, TANGLE, reintentos ante conflictos y locks, HTTP, y un flujo completo contra **TiKV real** |
+| Seed / SDK | 6 + 2 E2E | vector cruzado, BIP39 = `genesis.json`, EIP-191; E2E aprobar y rechazar a través de API + comm |
+| comm | 9 (89 % de líneas) | protocolo, salas, roles, presencia, límites, proxy caído |
+| Web | 6 | flujo de estados, formato, endpoints, layout del TANGLE |
+| Móvil (Flutter) | 16 (≈ 95 % de líneas) | protocolo, sesión con reconexión, pantallas de código, pedido, aprobar, rechazar |
+
+```bash
+cd api && cargo test                                    # TIKV_TEST_PD=127.0.0.1:2379 suma el test contra TiKV real
+cd seed && npm test
+cd comm && npm test                                     # imprime la cobertura
+cd web && npm test
+cd mobile && flutter test --coverage
+E2E_RPC=http://localhost/rpc E2E_WS=ws://localhost/ws npm --prefix seed run test:e2e
+```
+
+El CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) corre todo eso, con cobertura de Rust (`cargo llvm-cov`), construye la APK de Android como artefacto y hace la prueba de punta a punta levantando el `docker-compose.prod.yml`. El [.gitlab-ci.yml](.gitlab-ci.yml) repite los chequeos para GitLab (la instancia no tiene runners).
+
+## Decisiones (ADR)
+
+### ADR 1 · TiKV comparte la red de PD
+
+- **Contexto.** PD le dice al cliente en qué dirección está cada TiKV. Con contenedores en red bridge, esa dirección (`tikv:20160`) no existe para la API que corre en la máquina, y si se anuncia `localhost`, no existe para los contenedores.
+- **Decisión.** TiKV (y en producción también la API) usan `network_mode: service:pd` y todo se anuncia como `127.0.0.1`. En desarrollo PD publica 2379 y 20160.
+- **Consecuencias.** La misma dirección sirve desde la máquina y desde los contenedores, sin tocar `/etc/hosts`. A cambio es un solo nodo: no hay réplicas, como corresponde a una práctica.
+
+### ADR 2 · Despliegue en una EC2 de 4 GB y no en un plan gratis
+
+- **Contexto.** Medí cuánta memoria pide TiKV v8.5.1 en reposo: **≈ 2 GB** de RSS en desarrollo y **1,72 GiB** en el compose de producción (`docker stats`, con PD 54 MiB, app 62 MiB y API 3,5 MiB). Con límite de 350 MB, 700 MB y 1 GB el kernel lo mata (OOM); la v6.5.12 también muere con 450 MB. Bajar `block-cache` a 128 MB y desactivar `log-backup` no alcanzó.
+- **Decisión.** Una EC2 de 4 GB (t3.medium) con todo en `docker-compose.prod.yml`, 2 GB de swap para compilar, y solo el puerto 80 abierto.
+- **Consecuencias.** Funciona como en local, pero cuesta dinero por hora: se borra después de la corrección (ver [Despliegue](#despliegue)).
+
+### ADR 3 · Nonce = hash de la última transacción confirmada
+
+- **Contexto.** El enunciado pide reemplazar el contador de Ethereum por un hash.
+- **Decisión.** El nonce de cada cuenta arranca en `0x00…00` y pasa a ser el hash de la transacción al confirmarse. `eth_sendRawTransaction` rechaza (`-32002`) cualquier nonce distinto del actual, y hay **una sola pendiente por emisor** (`-32004`); una pendiente vieja vence a los 10 minutos si el emisor envía otra.
+- **Consecuencias.** Las transacciones de cada cuenta forman una cadena: no se puede reordenar ni repetir un pago firmado. El costo: no se pueden encolar varios pagos de la misma cuenta, algo aceptable cuando cada uno pasa por una aprobación humana.
+
+### ADR 4 · La aprobación también se firma, no alcanza con el WebSocket
+
+- **Contexto.** El servidor de mensajes es un relay sin autenticación: cualquiera que adivine una sala podría mandar "aprobado".
+- **Decisión.** El "sí" del celular solo dispara a la web, que firma `confirm <hash>` o `cancel <hash>` con EIP-191 usando la clave del emisor. La API recupera la firma y confirma solo si coincide con `from`.
+- **Consecuencias.** El dinero solo se mueve con una firma del dueño, y el relay puede ser tonto y sin estado. La web tiene que estar abierta para cerrar el paso; si se cerró, **Retomar esa transferencia** recupera la pendiente y la vuelve a pedir al celular.
+
+### ADR 5 · Transacciones optimistas con reintento, también en las lecturas
+
+- **Contexto.** Todas las transferencias actualizan `meta/stats` y los tips, así que dos en paralelo chocan. Al pasar el seed a rondas de envíos simultáneos, **100 movimientos tardaban 1 min 52 s** y varios fallaban con `Failed to resolve lock`.
+- **Decisión.** Un macro `retry!` reintenta hasta 6 veces con espera exponencial (10 ms … 320 ms) cuando hay conflicto, tanto en el `commit` como en una lectura trabada por un lock; un `commit` fallido hace `rollback` en el acto, y las consultas usan `read!` con la misma lógica.
+- **Consecuencias.** **60 movimientos concurrentes en 4,5 s sin fallos.** El orden entre pagos simultáneos lo decide TiKV, que es lo que queremos de "única fuente de verdad".
+
+### ADR 6 · Padres sugeridos con azar y seed concurrente
+
+- **Contexto.** Si cada pago aprueba los dos tips más nuevos y los pagos van de a uno, el TANGLE degenera en una cadena con **1 tip**.
+- **Decisión.** La API sugiere un tip al azar más otro tip (o, si hay uno solo, una confirmada reciente al azar), como la caminata aleatoria de IOTA. El seed manda en rondas de 1 a 4 cuentas a la vez, como varios usuarios.
+- **Consecuencias.** El grafo se abre en ramas (en la carga del seed quedan 2–3 tips y nodos con varias aprobaciones), que es lo que muestra la web. Los padres los propone la API pero los firma el cliente: la API solo exige que sean dos, distintos y confirmados.
+
+### ADR 7 · Un solo origen en producción
+
+- **Contexto.** Web, WebSocket, API y app móvil en puertos distintos obligan a abrir puertos y configurar CORS y URLs en cada cliente.
+- **Decisión.** En producción el servidor de mensajes sirve la web exportada en `/`, la app Flutter en `/mobile/`, el WebSocket en `/ws` y hace de proxy a la API en `/rpc`. La web y la app deducen todo de `location`.
+- **Consecuencias.** Un solo puerto abierto (80) y el QR funciona tal cual en el celular. La API no queda expuesta directamente.
+
+### ADR 8 · Flutter web por QR y APK desde CI
+
+- **Contexto.** Instalar una APK para probar es un paso más, y no hay iPhone para firmar una app de iOS.
+- **Decisión.** La app se publica como Flutter web en `/mobile/?room=CÓDIGO`, que es lo que abre el QR. El CI construye además la APK (`--dart-define=COMM_URL=…`) y la deja como artefacto.
+- **Consecuencias.** Cualquier celular con cámara la prueba en segundos. Se compila con `--no-web-resources-cdn` para no depender de CDNs externos.
+
+## Uso de IA
+
+Hice el proyecto con Claude (Anthropic) como asistente. Yo tomé las decisiones de diseño y de despliegue, y revisé y probé cada parte. Bugs reales que aparecieron y cómo se resolvieron:
+
+- **Locks huérfanos en TiKV.** Con pagos simultáneos aparecía `Failed to resolve lock` y el seed tardaba casi 2 minutos: el reintento solo cubría el `commit` y un commit fallido no hacía `rollback`. Arreglado y cubierto por el test `una_lectura_trabada_por_un_lock_tambien_se_reintenta` (ADR 5).
+- **El TANGLE era una cadena.** Elegir siempre los dos tips más nuevos dejaba 1 tip; se agregó azar y un test de variabilidad (ADR 6).
+- **TiKV no arrancaba.** Pedía un límite de archivos abiertos de 44 008; se bajó `max-open-files` a 1024 en `db/tikv.toml` en vez de depender de `ulimits`.
+- **Memoria de TiKV.** Lo maté por OOM con 350 MB, 700 MB y 1 GB, también en la v6.5: eso cambió el plan de despliegue de un plan gratis a una EC2 (ADR 2).
+- **Firma con `v` inválido en un test.** El test de EIP-2 generaba `v = 26`; se corrigió a `55 − v`.
+- **Tests del servidor de mensajes que no terminaban.** El aviso de presencia le llegaba también a quien entraba, el `close` del servidor HTTP nunca se disparaba con WebSockets abiertos y el timer del heartbeat mantenía vivo el proceso: se agregó `stop()` y `unref()`.
+- **Aviso viejo en la web.** "No hay ningún móvil conectado" seguía en pantalla después de que el celular entraba; ahora se limpia con la presencia.
+- **URL del WebSocket del celular.** `Uri.replace(query: null)` no borra la query en Dart; lo detectó un test y se arma la URL de cero.
+
+## Despliegue
+
+En una EC2 de AWS con Ubuntu 24.04, **t3.medium (4 GB)**, 30 GB de disco y un grupo de seguridad con el puerto **80** abierto a todos y el **22** solo a tu IP:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/iosep-orlando/1.5.50-sistema-de-pagos-tikv/main/deploy/ec2-setup.sh | bash
+```
+
+[`deploy/ec2-setup.sh`](deploy/ec2-setup.sh) instala Docker, agrega 2 GB de swap, clona el repo, compila y levanta todo, carga el seed e imprime las URLs. No usa ni guarda claves.
+
+Después de la corrección hay que **terminar la instancia** (EC2 → Instancias → Terminar) y revisar que no queden volúmenes EBS ni IP elásticas, para no seguir pagando.
+
+## Limitaciones
+
+- Un solo nodo de TiKV y de PD: sin réplicas ni alta disponibilidad.
+- El relay no autentica salas; la seguridad está en la firma de la aprobación (ADR 4), no en el canal.
+- HTTP sin TLS en la demo de EC2. Para HTTPS bastaría un proxy con Let's Encrypt delante del puerto 80.
+- Las 10 cuentas usan claves de prueba públicas: nunca usarlas con dinero real.

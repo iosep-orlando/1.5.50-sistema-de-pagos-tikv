@@ -1,0 +1,21 @@
+# TiKV de desarrollo: un solo nodo, sin las reservas pensadas para servidores grandes.
+[storage]
+reserve-space = "0MB"
+reserve-raft-space = "0MB"
+
+[storage.block-cache]
+capacity = "128MB"
+
+[raftstore]
+capacity = "0"
+
+# Pocos archivos abiertos: TiKV exige un límite del sistema mayor que la suma
+# de estos valores, y en Docker Desktop o en un contenedor no siempre se puede subir.
+[rocksdb]
+max-open-files = 1024
+
+[raftdb]
+max-open-files = 1024
+
+[log-backup]
+enable = false

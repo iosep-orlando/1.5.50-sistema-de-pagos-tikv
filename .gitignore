@@ -1,0 +1,11 @@
+node_modules/
+target/
+web/.next/
+web/out/
+web/tsconfig.tsbuildinfo
+mobile/build/
+mobile/.dart_tool/
+coverage/
+*.log
+.env
+*.pem

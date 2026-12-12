@@ -1,0 +1,10 @@
+**/node_modules
+**/target
+web/.next
+web/out
+mobile/build
+mobile/.dart_tool
+**/coverage
+.git
+*.pem
+.env

@@ -1,0 +1,19 @@
+{
+  "name": "payment-comm",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Relay WebSocket entre la web y el móvil para aprobar pagos",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test --experimental-test-coverage --test-coverage-exclude=\"test/**\" \"test/*.test.js\""
+  },
+  "dependencies": {
+    "express": "5.3.0",
+    "ws": "8.23.2"
+  }
+}
