@@ -21,33 +21,58 @@ async fn main() {
     }
 }
 
+/// Conecta y crea el génesis, esperando a que TiKV esté listo de verdad.
+///
+/// Con docker compose los contenedores arrancan casi juntos: PD puede responder antes de
+/// que TiKV haya inicializado el clúster ("cluster is not bootstrapped"), y en ese estado
+/// tikv-client 0.3 incluso entra en pánico (un `unwrap()` en `None`). Cada intento corre
+/// en su propia tarea para que un pánico de la librería sea un intento fallido más y no
+/// tire abajo el proceso. Se reintenta cada 2 s durante hasta 2 minutos.
+async fn connect_and_bootstrap(s: &Settings) -> payment_api::error::Result<Ledger<TikvStore>> {
+    const ATTEMPTS: u32 = 60;
+    let mut last = String::new();
+    for attempt in 1..=ATTEMPTS {
+        let (pd, chain_id, genesis) = (s.pd_endpoints.clone(), s.chain_id, s.genesis.clone());
+        let task = tokio::spawn(async move {
+            let store = TikvStore::connect(pd).await?;
+            let ledger = Ledger::new(
+                store,
+                Config {
+                    chain_id,
+                    ..Config::default()
+                },
+                system_clock(),
+            );
+            let created = ledger.ensure_genesis(&genesis).await?;
+            Ok::<_, payment_api::error::RpcError>((ledger, created))
+        });
+        match task.await {
+            Ok(Ok((ledger, created))) => {
+                if created {
+                    tracing::info!(cuentas = s.genesis.len(), "génesis creado");
+                }
+                return Ok(ledger);
+            }
+            Ok(Err(e)) => last = e.to_string(),
+            Err(e) if e.is_panic() => {
+                last = "tikv-client entró en pánico (TiKV todavía no está listo)".into()
+            }
+            Err(e) => last = e.to_string(),
+        }
+        tracing::warn!(
+            "TiKV no está listo ({last}); intento {attempt}/{ATTEMPTS}, reintento en 2 s"
+        );
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    Err(payment_api::error::RpcError::Storage(format!(
+        "TiKV no estuvo listo en 2 minutos: {last}"
+    )))
+}
+
 async fn run() -> payment_api::error::Result<()> {
     let s = Settings::from_env()?;
     tracing::info!(pd = ?s.pd_endpoints, "conectando a TiKV");
-    // PD puede tardar unos segundos en estar listo al levantar docker compose: reintentar.
-    let mut wait = 1;
-    let store = loop {
-        match TikvStore::connect(s.pd_endpoints.clone()).await {
-            Ok(st) => break st,
-            Err(e) if wait <= 32 => {
-                tracing::warn!("{e}; reintento en {wait} s");
-                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
-                wait *= 2;
-            }
-            Err(e) => return Err(e),
-        }
-    };
-    let ledger = Arc::new(Ledger::new(
-        store,
-        Config {
-            chain_id: s.chain_id,
-            ..Config::default()
-        },
-        system_clock(),
-    ));
-    if ledger.ensure_genesis(&s.genesis).await? {
-        tracing::info!(cuentas = s.genesis.len(), "génesis creado");
-    }
+    let ledger = Arc::new(connect_and_bootstrap(&s).await?);
     let listener = tokio::net::TcpListener::bind(s.rpc_addr)
         .await
         .map_err(|e| payment_api::error::RpcError::Storage(e.to_string()))?;

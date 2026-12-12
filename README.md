@@ -185,6 +185,7 @@ Hice el proyecto con Claude (Anthropic) como asistente. Yo tomé las decisiones 
 
 - **Locks huérfanos en TiKV.** Con pagos simultáneos aparecía `Failed to resolve lock` y el seed tardaba casi 2 minutos: el reintento solo cubría el `commit` y un commit fallido no hacía `rollback`. Arreglado y cubierto por el test `una_lectura_trabada_por_un_lock_tambien_se_reintenta` (ADR 5).
 - **El TANGLE era una cadena.** Elegir siempre los dos tips más nuevos dejaba 1 tip; se agregó azar y un test de variabilidad (ADR 6).
+- **La API se caía al arrancar en el CI.** Docker Compose levanta todo a la vez y la API llegaba antes de que TiKV inicializara el clúster: tikv-client 0.3 devuelve `cluster is not bootstrapped` o directamente entra en pánico (`unwrap()` en `None`). Ahora la API reintenta conexión y génesis cada 2 s durante hasta 2 minutos, y cada intento corre en su propia tarea para que un pánico de la librería cuente como un intento fallido y no tire el proceso. Lo reproduje en local con la base vacía: el primer intento entra en pánico y el segundo arranca.
 - **TiKV no arrancaba.** Pedía un límite de archivos abiertos de 44 008; se bajó `max-open-files` a 1024 en `db/tikv.toml` en vez de depender de `ulimits`.
 - **Memoria de TiKV.** Lo maté por OOM con 350 MB, 700 MB y 1 GB, también en la v6.5: eso cambió el plan de despliegue de un plan gratis a una EC2 (ADR 2).
 - **Firma con `v` inválido en un test.** El test de EIP-2 generaba `v = 26`; se corrigió a `55 − v`.

@@ -15,5 +15,5 @@ USER nobody
 ENV RPC_ADDR=0.0.0.0:8545 PD_ENDPOINTS=127.0.0.1:2379 RUST_LOG=info
 EXPOSE 8545
 # Sin curl en la imagen: alcanza con que el puerto acepte conexiones.
-HEALTHCHECK --interval=10s --timeout=3s --start-period=60s CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8545"]
+HEALTHCHECK --interval=10s --timeout=3s --start-period=150s CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8545"]
 CMD ["payment-api"]
