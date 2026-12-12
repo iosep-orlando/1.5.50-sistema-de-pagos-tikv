@@ -112,7 +112,7 @@ Si se borran los volúmenes de Docker (`docker compose down -v`) se pierde todo 
 
 | Parte | Tests | Qué cubren |
 |---|---|---|
-| API (Rust) | 36 | criptografía, formato y vector cruzado, reglas del ledger, TANGLE, reintentos ante conflictos y locks, HTTP, y un flujo completo contra **TiKV real** |
+| API (Rust) | 36 (85,8 % de líneas) | criptografía, formato y vector cruzado, reglas del ledger, TANGLE, reintentos ante conflictos y locks, HTTP, y un flujo completo contra **TiKV real** |
 | Seed / SDK | 6 + 2 E2E | vector cruzado, BIP39 = `genesis.json`, EIP-191; E2E aprobar y rechazar a través de API + comm |
 | comm | 9 (89 % de líneas) | protocolo, salas, roles, presencia, límites, proxy caído |
 | Web | 6 | flujo de estados, formato, endpoints, layout del TANGLE |
@@ -127,7 +127,7 @@ cd mobile && flutter test --coverage
 E2E_RPC=http://localhost/rpc E2E_WS=ws://localhost/ws npm --prefix seed run test:e2e
 ```
 
-El CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) corre todo eso, con cobertura de Rust (`cargo llvm-cov`), construye la APK de Android como artefacto y hace la prueba de punta a punta levantando el `docker-compose.prod.yml`. El [.gitlab-ci.yml](.gitlab-ci.yml) repite los chequeos para GitLab (la instancia no tiene runners).
+El CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) corre todo eso, con cobertura de Rust (`cargo llvm-cov`: 85,8 % de líneas y 79 % de funciones; falla si baja del 80 %), construye la APK de Android como artefacto y hace la prueba de punta a punta levantando el `docker-compose.prod.yml`. El [.gitlab-ci.yml](.gitlab-ci.yml) repite los chequeos para GitLab (la instancia no tiene runners).
 
 ## Decisiones (ADR)
 
@@ -140,7 +140,7 @@ El CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) corre todo eso, con
 ### ADR 2 · Despliegue en una EC2 de 4 GB y no en un plan gratis
 
 - **Contexto.** Medí cuánta memoria pide TiKV v8.5.1 en reposo: **≈ 2 GB** de RSS en desarrollo y **1,72 GiB** en el compose de producción (`docker stats`, con PD 54 MiB, app 62 MiB y API 3,5 MiB). Con límite de 350 MB, 700 MB y 1 GB el kernel lo mata (OOM); la v6.5.12 también muere con 450 MB. Bajar `block-cache` a 128 MB y desactivar `log-backup` no alcanzó.
-- **Decisión.** Una EC2 de 4 GB (t3.medium) con todo en `docker-compose.prod.yml`, 2 GB de swap para compilar, y solo el puerto 80 abierto.
+- **Decisión.** Una EC2 de 4 GB (`c7i-flex.large`) con todo en `docker-compose.prod.yml`, 2 GB de swap para compilar, y solo el puerto 80 abierto.
 - **Consecuencias.** Funciona como en local, pero cuesta dinero por hora: se borra después de la corrección (ver [Despliegue](#despliegue)).
 
 ### ADR 3 · Nonce = hash de la última transacción confirmada
@@ -195,7 +195,9 @@ Hice el proyecto con Claude (Anthropic) como asistente. Yo tomé las decisiones 
 
 ## Despliegue
 
-En una EC2 de AWS con Ubuntu 24.04, **t3.medium (4 GB)**, 30 GB de disco y un grupo de seguridad con el puerto **80** abierto a todos y el **22** solo a tu IP:
+**Demo en vivo:** http://35.170.201.31/ (web) y http://35.170.201.31/mobile/ (celular; mejor escaneando el QR de la web). Se apaga después de la corrección.
+
+En una EC2 de AWS con Ubuntu 24.04 y **4 GB de RAM** (`c7i-flex.large`, que entra en el plan gratuito nuevo de AWS; con un plan pago también sirve `t3.medium`), 30 GB de disco y un grupo de seguridad con el puerto **80** abierto a todos y el **22** solo a tu IP:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/iosep-orlando/1.5.50-sistema-de-pagos-tikv/main/deploy/ec2-setup.sh | bash
@@ -204,6 +206,11 @@ curl -fsSL https://raw.githubusercontent.com/iosep-orlando/1.5.50-sistema-de-pag
 [`deploy/ec2-setup.sh`](deploy/ec2-setup.sh) instala Docker, agrega 2 GB de swap, clona el repo, compila y levanta todo, carga el seed e imprime las URLs. No usa ni guarda claves.
 
 Después de la corrección hay que **terminar la instancia** (EC2 → Instancias → Terminar) y revisar que no queden volúmenes EBS ni IP elásticas, para no seguir pagando.
+
+## Scripts para la demo
+
+- [`scripts/video.sh`](scripts/video.sh): recorre la API paso a paso (estadísticas, cuenta, tips) y muestra que una transacción con **un byte cambiado** se rechaza porque la firma recupera otra dirección.
+- [`scripts/video-tests.sh`](scripts/video-tests.sh): corre los tests de Rust, del servidor de mensajes y del SDK, de a un Enter.
 
 ## Limitaciones
 

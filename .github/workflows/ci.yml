@@ -25,7 +25,7 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - name: Tests y cobertura (incluye el flujo completo contra TiKV)
         env: { TIKV_TEST_PD: "127.0.0.1:2379" }
-        run: cargo llvm-cov --locked --summary-only --fail-under-lines 70
+        run: cargo llvm-cov --locked --summary-only --fail-under-lines 80
 
   node:
     name: Seed, comm y web (TypeScript / Node)
